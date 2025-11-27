@@ -1,0 +1,74 @@
+#include <Arduino.h>
+#include <LowPower.h>
+
+// Sensor input pin
+const uint8_t SENSOR_PIN = A0;
+
+volatile bool woke = false;
+
+ISR(ANALOG_COMP_vect) {
+  // This ISR runs when the comparator triggers.
+  woke = true;
+}
+
+void setup() {
+  pinMode(SENSOR_PIN, INPUT);
+
+  // ---- CONFIGURE ANALOG COMPARATOR ----
+
+  // Disable ADC so the comparator can use the ADC multiplexer
+  ADCSRA &= ~(1 << ADEN);
+
+  // Enable ACME (Analog Comparator Multiplexer Enable)
+  // This lets us route A0..A7 into the comparator negative input
+  ADCSRB |= (1 << ACME);
+
+  // Select A0 as negative input:
+  // ADMUX bits MUX[3:0] = 0000 for ADC0
+  ADMUX = 0b00000000;
+
+  // ACSR – Analog Comparator Control and Status Register
+  //
+  // ACD  = 0 → enable comparator
+  // ACBG = 1 → use 1.1V bandgap as positive input
+  // ACIE = 1 → enable comparator interrupt
+  // ACIS1:ACIS0 = 10 → interrupt on rising output (sensor voltage > threshold)
+  //
+  ACSR =
+      (1 << ACBG) |   // positive input = internal 1.1V reference
+      (1 << ACIE) |   // enable comparator interrupt
+      (1 << ACIS1);   // ACIS1 = 1, ACIS0 = 0 → interrupt on rising edge
+
+  // ACIS0 stays 0 because board powers up with it clear
+
+  sei();  // enable global interrupts
+}
+
+void loop() {
+
+  woke = false;
+
+  // ---- ENTER POWER-DOWN SLEEP ----
+  LowPower.powerDown(SLEEP_FOREVER, ADC_OFF, BOD_OFF);
+
+  // ---- EXECUTION RESUMES HERE AFTER WAKE ----
+
+  // Re-enable ADC for analogRead
+  ADCSRA |= (1 << ADEN);
+  delay(5); // small stabilization delay
+
+  int sensorValue = analogRead(SENSOR_PIN); // 0–1023
+
+  // --- Do something with the reading ---
+  // Example: print it
+  // (If using a battery application, eventually disable Serial.)
+  Serial.begin(9600);
+  Serial.print("Woke up! Sensor = ");
+  Serial.println(sensorValue);
+  Serial.end();
+
+  // Disable ADC again before next sleep
+  ADCSRA &= ~(1 << ADEN);
+
+  delay(100); // small debounce / settle time
+}
